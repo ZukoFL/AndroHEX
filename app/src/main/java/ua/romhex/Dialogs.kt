@@ -102,7 +102,7 @@ fun SearchDialog(vm: EditorViewModel, onDismiss: () -> Unit) {
     var query by remember { mutableStateOf(vm.searchQuery) }
     var error by remember { mutableStateOf<String?>(null) }
     var rel by remember { mutableStateOf<List<Search.RelResult>?>(null) }
-    var strideText by remember { mutableStateOf(vm.relStride.toString()) }
+    var strideText by remember { mutableStateOf((vm.relStride - 1).toString()) }
     var allUpTo by remember { mutableStateOf(vm.relAllUpTo) }
 
     fun runFind(forward: Boolean) {
@@ -127,11 +127,12 @@ fun SearchDialog(vm: EditorViewModel, onDismiss: () -> Unit) {
             error = "Потрібно щонайменше 3 латинські літери"
             return
         }
-        val stride = strideText.trim().toIntOrNull()
-        if (stride == null || stride !in 1..64) {
-            error = "Інтервал — число від 1 до 64"
+        val gap = strideText.trim().toIntOrNull()
+        if (gap == null || gap !in 0..63) {
+            error = "Інтервал — число від 0 до 63"
             return
         }
+        val stride = gap + 1
         vm.searchMode = mode
         vm.searchQuery = query
         vm.relStride = stride
@@ -194,10 +195,10 @@ fun SearchDialog(vm: EditorViewModel, onDismiss: () -> Unit) {
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Checkbox(checked = allUpTo, onCheckedChange = { allUpTo = it })
-                            Text("усі від 1 до цього", fontSize = 13.sp)
+                            Text("усі від 0 до цього", fontSize = 13.sp)
                         }
                     }
-                    Hint("Інтервал 1 — літери підряд. 2 — через один байт (часто так у 16-бітному тексті), 3 — через два байти і т.д.")
+                    Hint("Інтервал — скільки байтів між літерами. 0 — літери підряд, 1 — через один байт (часто так у 16-бітному тексті), 2 — через два байти і т.д.")
                 }
                 val list = rel
                 if (mode == 2 && list != null) {
@@ -212,7 +213,7 @@ fun SearchDialog(vm: EditorViewModel, onDismiss: () -> Unit) {
                             val preview = remember(r) { Search.preview(vm.data, r) }
                             Column(Modifier.padding(vertical = 2.dp)) {
                                 Text(
-                                    "0x${r.offset.hexOffset()}" + (if (r.stride > 1) " ×${r.stride}" else "") + "  $preview",
+                                    "0x${r.offset.hexOffset()}" + (if (r.stride > 1) " інт.${r.stride - 1}" else "") + "  $preview",
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 12.sp,
                                     maxLines = 1,
@@ -402,6 +403,6 @@ const val HELP_TEXT = """Як користуватися:
 • Смужка праворуч — швидка прокрутка по всьому файлу.
 • Справа від hex-стовпців — ті самі байти у вигляді тексту.
 
-Таблиця (.tbl) пояснює редактору, яка літера яким байтом записана в грі. Немає таблиці? Скористайся «Пошук → Відносний» (relative search): впиши слово з гри, і редактор сам складе таблицю. Поле «Інтервал» — якщо літери стоять не підряд, а через 1, 2 і більше байтів.
+Таблиця (.tbl) пояснює редактору, яка літера яким байтом записана в грі. Немає таблиці? Скористайся «Пошук → Відносний» (relative search): впиши слово з гри, і редактор сам складе таблицю. Поле «Інтервал» — скільки байтів між літерами: 0 — підряд, 1 — через один байт і т.д.
 
 Зміни потрапляють у файл тільки після «Зберегти». Порада: працюй з копією ROM."""
