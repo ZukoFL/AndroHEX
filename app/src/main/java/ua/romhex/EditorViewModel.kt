@@ -392,7 +392,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             bytes.toHexString()
         }
         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("RomHex", str))
+        cm.setPrimaryClip(ClipData.newPlainText("AndroHEX", str))
         say("Скопійовано $len байт")
     }
 

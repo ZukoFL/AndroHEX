@@ -63,7 +63,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (savedInstanceState == null) handleIntent(intent)
-        setContent { RomHexTheme { RomHexApp(vm) } }
+        setContent { AndroHEXTheme { AndroHEXApp(vm) } }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -80,7 +80,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun RomHexTheme(content: @Composable () -> Unit) {
+fun AndroHEXTheme(content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme()
     val ctx = LocalContext.current
     val scheme = when {
@@ -100,7 +100,7 @@ private enum class Dlg { GOTO, SEARCH, WRITE, BOOKMARKS, INFO, IPS_HELP, CONFIRM
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RomHexApp(vm: EditorViewModel) {
+fun AndroHEXApp(vm: EditorViewModel) {
     val ctx = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     var dialog by remember { mutableStateOf<Dlg?>(null) }
@@ -145,7 +145,7 @@ fun RomHexApp(vm: EditorViewModel) {
                 title = {
                     Column {
                         Text(
-                            vm.fileName ?: "RomHex",
+                            vm.fileName ?: "AndroHEX",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.titleMedium,
@@ -248,7 +248,7 @@ fun RomHexApp(vm: EditorViewModel) {
             onDismiss = close,
         )
         Dlg.HELP -> MessageDialog(
-            title = "RomHex",
+            title = "AndroHEX",
             text = HELP_TEXT,
             confirm = "Зрозуміло",
             onConfirm = close,
@@ -266,7 +266,7 @@ private fun Welcome(loading: Boolean, onOpen: () -> Unit, onHelp: () -> Unit) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("RomHex", style = MaterialTheme.typography.displaySmall)
+        Text("AndroHEX", style = MaterialTheme.typography.displaySmall)
         Spacer(Modifier.height(8.dp))
         Text("Хекс-редактор для ромхакінгу", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(4.dp))

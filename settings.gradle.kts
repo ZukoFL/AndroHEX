@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "RomHex"
+rootProject.name = "AndroHEX"
 include(":app")
