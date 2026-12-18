@@ -72,6 +72,25 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var searchMode = 0
     var searchQuery = ""
     var relStride = 1
+    /** Результати відносного пошуку — по них ходять кнопки ◀ ▶, якщо останнім був відносний пошук. */
+    var relResults by mutableStateOf<List<Search.RelResult>>(emptyList())
+        private set
+    var nextIsRelative by mutableStateOf(false)
+        private set
+
+    val canFindAgain: Boolean
+        get() = if (nextIsRelative) relResults.isNotEmpty() else lastPattern != null
+
+    fun useRelativeResults(list: List<Search.RelResult>, jumpTo: Search.RelResult) {
+        relResults = list.sortedBy { it.offset }
+        nextIsRelative = true
+        goTo(jumpTo.offset, jumpTo.length)
+    }
+
+    fun usePattern(pat: IntArray) {
+        lastPattern = pat
+        nextIsRelative = false
+    }
     var relAllUpTo = false
 
     val bookmarks = mutableStateListOf<Bookmark>()
@@ -354,6 +373,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun encodeText(s: String): ByteArray? = (table ?: TblTable.ASCII).encode(s)
 
     fun findAgain(forward: Boolean): Boolean {
+        if (nextIsRelative) {
+            val list = relResults
+            if (list.isEmpty()) return false
+            val r = if (forward) list.firstOrNull { it.offset > cursor } ?: list.first()
+            else list.lastOrNull { it.offset < cursor } ?: list.last()
+            goTo(r.offset, r.length)
+            say("Результат ${list.indexOf(r) + 1} з ${list.size}")
+            return true
+        }
         val pat = lastPattern ?: return false
         val from = if (forward) cursor + 1 else cursor - 1
         val p = Search.find(data, pat, from, forward)

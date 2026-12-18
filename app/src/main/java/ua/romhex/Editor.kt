@@ -296,7 +296,7 @@ fun InfoBar(vm: EditorViewModel) {
                 }.joinToString(" • ")
                 if (extra.isNotEmpty()) Text(extra, fontSize = 11.sp, maxLines = 1)
             }
-            if (vm.lastPattern != null) {
+            if (vm.canFindAgain) {
                 Text("пошук", fontSize = 11.sp)
                 TextButton(onClick = { vm.findAgain(false) }) { Text("◀") }
                 TextButton(onClick = { vm.findAgain(true) }) { Text("▶") }

@@ -117,7 +117,7 @@ fun SearchDialog(vm: EditorViewModel, onDismiss: () -> Unit) {
             error = if (mode == 0) "Не схоже на hex. Приклад: 48 45 ?? 4F" else "Деяких символів немає в таблиці"
             return
         }
-        vm.lastPattern = pat
+        vm.usePattern(pat)
         if (vm.findAgain(forward)) onDismiss() else error = "Нічого не знайдено"
     }
 
@@ -219,7 +219,7 @@ fun SearchDialog(vm: EditorViewModel, onDismiss: () -> Unit) {
                                     maxLines = 1,
                                 )
                                 Row {
-                                    TextButton(onClick = { vm.goTo(r.offset, r.length); onDismiss() }) { Text("Перейти") }
+                                    TextButton(onClick = { vm.useRelativeResults(list, r); onDismiss() }) { Text("Перейти") }
                                     TextButton(onClick = { vm.useTable(Search.tableFrom(r)) }) { Text("Таблиця") }
                                 }
                             }
