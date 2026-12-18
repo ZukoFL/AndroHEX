@@ -243,7 +243,7 @@ fun WriteTextDialog(vm: EditorViewModel, onDismiss: () -> Unit) {
                 val b = bytes ?: return@TextButton
                 val start = vm.cursor
                 val n = vm.writeBytes(start, b)
-                vm.setCursor(start + n)
+                vm.placeCursor(start + n)
                 vm.say("Записано $n байт")
                 onDismiss()
             }) { Text("Записати") }

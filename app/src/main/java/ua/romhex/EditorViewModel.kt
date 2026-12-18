@@ -223,7 +223,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         applyBackward(e)
         redoStack.addLast(e)
         updateCounts()
-        if (e is Edit.Bytes && e.changes.isNotEmpty()) setCursor(e.changes.first().offset)
+        if (e is Edit.Bytes && e.changes.isNotEmpty()) placeCursor(e.changes.first().offset)
     }
 
     fun redo() {
@@ -231,7 +231,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         applyForward(e)
         undoStack.addLast(e)
         updateCounts()
-        if (e is Edit.Bytes && e.changes.isNotEmpty()) setCursor(e.changes.first().offset)
+        if (e is Edit.Bytes && e.changes.isNotEmpty()) placeCursor(e.changes.first().offset)
     }
 
     /** Записує байти поверх, не змінюючи розмір файлу. Повертає, скільки записано. */
@@ -275,15 +275,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun setCursor(pos: Int) {
+    fun placeCursor(pos: Int) {
         if (data.isEmpty()) return
         cursor = pos.coerceIn(0, data.size - 1)
         lowNibble = false
     }
 
-    fun moveCursor(delta: Int) = setCursor(cursor + delta)
+    fun moveCursor(delta: Int) = placeCursor(cursor + delta)
 
-    fun tap(pos: Int) = setCursor(pos)
+    fun tap(pos: Int) = placeCursor(pos)
 
     fun toggleSelect() {
         if (selecting) {
@@ -296,7 +296,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun goTo(pos: Int, highlight: Int = 0) {
-        setCursor(pos)
+        placeCursor(pos)
         if (highlight > 0) {
             hlStart = cursor; hlLen = highlight
         } else {
