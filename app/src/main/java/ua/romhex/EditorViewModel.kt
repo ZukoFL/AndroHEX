@@ -96,8 +96,83 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     val bookmarks = mutableStateListOf<Bookmark>()
     private var pendingIps: ByteArray? = null
 
-    private val undoStack = ArrayDeque<Edit>()
-    private val redoStack = ArrayDeque<Edit>()
+    private var undoStack = ArrayDeque<Edit>()
+    private var redoStack = ArrayDeque<Edit>()
+
+    // ---------- Вкладки ----------
+
+    val tabs = mutableStateListOf<DocState>()
+    var activeTab by mutableIntStateOf(-1)
+        private set
+
+    /** Зберігає стан поточної вкладки в її DocState. */
+    private fun stash() {
+        val d = tabs.getOrNull(activeTab) ?: return
+        d.data = data; d.savedData = savedData
+        d.fileName = fileName ?: d.fileName; fileUri?.let { d.fileUri = it }
+        d.dirty = dirty; d.cursor = cursor
+        d.selecting = selecting; d.selAnchor = selAnchor; d.pinned = pinned
+        d.hlStart = hlStart; d.hlLen = hlLen
+        d.table = table; d.bookmarks = bookmarks.toList()
+        d.undo = undoStack; d.redo = redoStack
+        d.lastPattern = lastPattern; d.relResults = relResults; d.nextIsRelative = nextIsRelative
+    }
+
+    /** Завантажує стан вкладки на екран. */
+    private fun restore(d: DocState) {
+        data = d.data; savedData = d.savedData
+        fileName = d.fileName; fileUri = d.fileUri
+        dirty = d.dirty; cursor = d.cursor; lowNibble = false
+        selecting = d.selecting; selAnchor = d.selAnchor; pinned = d.pinned
+        hlStart = d.hlStart; hlLen = d.hlLen
+        table = d.table
+        bookmarks.clear(); bookmarks.addAll(d.bookmarks)
+        undoStack = d.undo; redoStack = d.redo; updateCounts()
+        lastPattern = d.lastPattern; relResults = d.relResults; nextIsRelative = d.nextIsRelative
+        version++
+    }
+
+    private fun clearAll() {
+        data = ByteArray(0); savedData = ByteArray(0)
+        fileName = null; fileUri = null; dirty = false
+        cursor = 0; lowNibble = false; selecting = false; pinned = null
+        hlStart = -1; hlLen = 0; table = null; bookmarks.clear()
+        undoStack = ArrayDeque(); redoStack = ArrayDeque(); updateCounts()
+        lastPattern = null; relResults = emptyList(); nextIsRelative = false
+        version++
+    }
+
+    fun switchTab(i: Int) {
+        if (i == activeTab || i !in tabs.indices) return
+        stash()
+        activeTab = i
+        restore(tabs[i])
+    }
+
+    /** Чи є незбережені зміни у вкладці i. */
+    fun isTabDirty(i: Int): Boolean = if (i == activeTab) dirty else tabs.getOrNull(i)?.dirty == true
+
+    fun tabName(i: Int): String = if (i == activeTab) fileName ?: "" else tabs.getOrNull(i)?.fileName ?: ""
+
+    val anyDirty: Boolean
+        get() = dirty || tabs.indices.any { it != activeTab && tabs[it].dirty }
+
+    fun closeTab(i: Int) {
+        if (i !in tabs.indices) return
+        if (i == activeTab) {
+            tabs.removeAt(i)
+            if (tabs.isEmpty()) {
+                activeTab = -1
+                clearAll()
+            } else {
+                activeTab = minOf(i, tabs.lastIndex)
+                restore(tabs[activeTab])
+            }
+        } else {
+            tabs.removeAt(i)
+            if (i < activeTab) activeTab--
+        }
+    }
     var undoCount by mutableIntStateOf(0)
         private set
     var redoCount by mutableIntStateOf(0)
@@ -142,9 +217,27 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         loading = true
         viewModelScope.launch {
             try {
+                // Уже відкритий файл — просто перемикаємось на його вкладку
+                stash()
+                val existing = tabs.indexOfFirst { it.fileUri == uri }
+                if (existing >= 0) {
+                    switchTab(existing)
+                    say("Цей файл уже відкрито")
+                    return@launch
+                }
+                if (tabs.size >= 8) {
+                    say("Відкрито вже 8 файлів — закрий якусь вкладку")
+                    return@launch
+                }
                 val bytes = withContext(Dispatchers.IO) { readAll(uri) }
                 val name = withContext(Dispatchers.IO) { displayName(uri) }
                 takePermission(uri)
+                stash()
+                val doc = DocState(bytes, bytes.copyOf(), name, uri)
+                tabs.add(doc)
+                activeTab = tabs.lastIndex
+                undoStack = doc.undo; redoStack = doc.redo
+                relResults = emptyList(); nextIsRelative = false
                 data = bytes
                 savedData = bytes.copyOf()
                 fileName = name
@@ -171,19 +264,24 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val u = target ?: fileUri ?: return
         val asNew = target != null
         val snapshot = data.copyOf()
+        val doc = tabs.getOrNull(activeTab)
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) { writeTo(u, snapshot) }
-                savedData = snapshot
-                version++
-                if (asNew) {
-                    takePermission(u)
-                    fileUri = u
-                    fileName = withContext(Dispatchers.IO) { displayName(u) }
-                    saveBookmarks()
+                val newName = if (asNew) withContext(Dispatchers.IO) { displayName(u) } else null
+                if (asNew) takePermission(u)
+                if (tabs.getOrNull(activeTab) === doc) {
+                    savedData = snapshot
+                    if (asNew) { fileUri = u; fileName = newName; saveBookmarks() }
+                    dirty = !snapshot.contentEquals(data)
+                    version++
+                } else if (doc != null) {
+                    // Поки зберігалось, ти перейшов на іншу вкладку
+                    doc.savedData = snapshot
+                    if (asNew && newName != null) { doc.fileUri = u; doc.fileName = newName }
+                    doc.dirty = !snapshot.contentEquals(doc.data)
                 }
-                dirty = false
-                say("Збережено: $fileName")
+                say("Збережено: ${newName ?: doc?.fileName ?: fileName}")
             } catch (e: Exception) {
                 say("Не вдалося зберегти (${e.message}). Спробуй «Зберегти як…» у меню.")
             }

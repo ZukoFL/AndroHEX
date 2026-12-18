@@ -12,6 +12,13 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.LocalContentColor
@@ -161,14 +168,19 @@ fun AndroHEXApp(vm: EditorViewModel) {
     }
 
     fun tryOpen() {
-        if (vm.dirty) dialog = Dlg.CONFIRM_OPEN else openRom.launch(anyFile)
+        openRom.launch(anyFile)
     }
 
     LaunchedEffect(Unit) {
         vm.messages.collectLatest { snackbar.showSnackbar(it) }
     }
 
-    BackHandler(enabled = vm.dirty) { dialog = Dlg.CONFIRM_EXIT }
+    var closeIndex by remember { mutableStateOf(-1) }
+    fun requestClose(i: Int) {
+        if (vm.isTabDirty(i)) closeIndex = i else vm.closeTab(i)
+    }
+
+    BackHandler(enabled = vm.anyDirty) { dialog = Dlg.CONFIRM_EXIT }
 
     Scaffold(
         topBar = {
@@ -212,7 +224,8 @@ fun AndroHEXApp(vm: EditorViewModel) {
                             val item: @Composable (String, () -> Unit) -> Unit = { label, action ->
                                 DropdownMenuItem(text = { Text(label) }, onClick = { menu = false; action() })
                             }
-                            item("Відкрити ROM…") { tryOpen() }
+                            item(if (vm.hasFile) "Відкрити ще файл…" else "Відкрити ROM…") { tryOpen() }
+                            if (vm.hasFile) item("Закрити вкладку") { requestClose(vm.activeTab) }
                             if (vm.hasFile) {
                                 item("Зберегти як…") { saveAs.launch(vm.fileName ?: "rom.bin") }
                                 item("Перейти до адреси…") { dialog = Dlg.GOTO }
@@ -260,7 +273,10 @@ fun AndroHEXApp(vm: EditorViewModel) {
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { pad ->
-        Box(Modifier.padding(pad).fillMaxSize()) {
+        Column(Modifier.padding(pad).fillMaxSize()) {
+            if (vm.tabs.isNotEmpty()) {
+                TabStrip(vm, onAdd = { tryOpen() }, onClose = { requestClose(it) })
+            }
             if (!vm.hasFile) {
                 Welcome(vm.loading, onOpen = { tryOpen() }, onHelp = { dialog = Dlg.HELP })
             } else {
@@ -294,7 +310,7 @@ fun AndroHEXApp(vm: EditorViewModel) {
         )
         Dlg.CONFIRM_EXIT -> MessageDialog(
             title = "Незбережені зміни",
-            text = "Вийти без збереження?",
+            text = "У деяких вкладках є незбережені зміни (позначені червоною крапкою). Вийти без збереження?",
             confirm = "Вийти",
             onConfirm = { dialog = null; (ctx as? Activity)?.finish() },
             onDismiss = close,
@@ -308,6 +324,69 @@ fun AndroHEXApp(vm: EditorViewModel) {
             dismiss = null,
         )
         null -> {}
+    }
+    if (closeIndex >= 0) CloseTabDialog(vm, closeIndex) { closeIndex = -1 }
+}
+
+@Composable
+private fun CloseTabDialog(vm: EditorViewModel, index: Int, onDone: () -> Unit) {
+    MessageDialog(
+        title = "Незбережені зміни",
+        text = "У файлі «${vm.tabName(index)}» є незбережені зміни. Закрити вкладку без збереження?",
+        confirm = "Закрити",
+        onConfirm = { vm.closeTab(index); onDone() },
+        onDismiss = onDone,
+    )
+}
+
+/** Рядок вкладок: назва файлу, червона крапка — є незбережені зміни, × — закрити. */
+@Composable
+private fun TabStrip(vm: EditorViewModel, onAdd: () -> Unit, onClose: (Int) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(cs.surfaceContainer)
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 4.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        for (i in vm.tabs.indices) {
+            val active = i == vm.activeTab
+            Surface(
+                onClick = { vm.switchTab(i) },
+                shape = RoundedCornerShape(8.dp),
+                color = if (active) cs.primaryContainer else cs.surfaceVariant,
+                contentColor = if (active) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 2.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 10.dp)) {
+                    if (vm.isTabDirty(i)) {
+                        Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(Color(0xFFE53935)))
+                        Spacer(Modifier.width(5.dp))
+                    }
+                    Text(
+                        vm.tabName(i),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.widthIn(max = 150.dp),
+                    )
+                    Box(
+                        Modifier.size(32.dp).clickable { onClose(i) },
+                        contentAlignment = Alignment.Center,
+                    ) { Text("×", style = MaterialTheme.typography.titleMedium) }
+                }
+            }
+        }
+        Surface(
+            onClick = onAdd,
+            shape = RoundedCornerShape(8.dp),
+            color = cs.surfaceVariant,
+            modifier = Modifier.padding(horizontal = 2.dp).size(32.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) { Text("+", style = MaterialTheme.typography.titleMedium) }
+        }
     }
 }
 
