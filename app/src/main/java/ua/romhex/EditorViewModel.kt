@@ -1,0 +1,491 @@
+package ua.romhex
+
+import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.nio.charset.Charset
+
+class EditorViewModel(app: Application) : AndroidViewModel(app) {
+    private val ctx: Context get() = getApplication<Application>()
+    private val prefs = app.getSharedPreferences("romhex", Context.MODE_PRIVATE)
+
+    var data: ByteArray = ByteArray(0)
+        private set
+    /** Збільшується при кожній зміні байтів — щоб екран перемалювався. */
+    var version by mutableIntStateOf(0)
+        private set
+    var fileName by mutableStateOf<String?>(null)
+        private set
+    var fileUri by mutableStateOf<Uri?>(null)
+        private set
+    var loading by mutableStateOf(false)
+        private set
+    var dirty by mutableStateOf(false)
+        private set
+
+    var cursor by mutableIntStateOf(0)
+        private set
+    var lowNibble by mutableStateOf(false)
+        private set
+    var selecting by mutableStateOf(false)
+        private set
+    var selAnchor by mutableIntStateOf(0)
+        private set
+    var hlStart by mutableIntStateOf(-1)
+        private set
+    var hlLen by mutableIntStateOf(0)
+        private set
+
+    var table by mutableStateOf<TblTable?>(null)
+        private set
+    var bytesPerRowSetting by mutableIntStateOf(prefs.getInt("bpr", 0))
+        private set
+    /** Скільки байтів у рядку зараз на екрані (для стрілок ▲▼). */
+    var bytesPerRow = 8
+
+    var lastPattern by mutableStateOf<IntArray?>(null)
+    var searchMode = 0
+    var searchQuery = ""
+
+    val bookmarks = mutableStateListOf<Bookmark>()
+    private var pendingIps: ByteArray? = null
+
+    private val undoStack = ArrayDeque<Edit>()
+    private val redoStack = ArrayDeque<Edit>()
+    var undoCount by mutableIntStateOf(0)
+        private set
+    var redoCount by mutableIntStateOf(0)
+        private set
+
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val messages: SharedFlow<String> = _messages
+    fun say(m: String) { _messages.tryEmit(m) }
+
+    val hasFile: Boolean get() = fileName != null
+
+    val selRange: IntRange
+        get() = if (selecting) minOf(selAnchor, cursor)..maxOf(selAnchor, cursor) else cursor..cursor
+
+    fun setBytesPerRowMode(v: Int) {
+        bytesPerRowSetting = v
+        prefs.edit().putInt("bpr", v).apply()
+    }
+
+    // ---------- Файли ----------
+
+    fun open(uri: Uri) {
+        if (loading) return
+        loading = true
+        viewModelScope.launch {
+            try {
+                val bytes = withContext(Dispatchers.IO) { readAll(uri) }
+                val name = withContext(Dispatchers.IO) { displayName(uri) }
+                takePermission(uri)
+                data = bytes
+                fileName = name
+                fileUri = uri
+                cursor = 0; lowNibble = false; selecting = false
+                hlStart = -1; hlLen = 0; lastPattern = null
+                undoStack.clear(); redoStack.clear(); updateCounts()
+                dirty = false
+                table = null
+                version++
+                loadBookmarks()
+                say("Відкрито: $name • ${RomTools.detect(bytes, name).label}")
+                prefs.getString("tbl_$name", null)?.let { loadTableInternal(Uri.parse(it), quiet = true) }
+            } catch (e: Exception) {
+                say("Не вдалося відкрити: ${e.message}")
+            } finally {
+                loading = false
+            }
+        }
+    }
+
+    /** Без аргументу — перезаписати відкритий файл; з uri — «Зберегти як». */
+    fun save(target: Uri? = null) {
+        val u = target ?: fileUri ?: return
+        val asNew = target != null
+        val snapshot = data
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { writeTo(u, snapshot) }
+                if (asNew) {
+                    takePermission(u)
+                    fileUri = u
+                    fileName = withContext(Dispatchers.IO) { displayName(u) }
+                    saveBookmarks()
+                }
+                dirty = false
+                say("Збережено: $fileName")
+            } catch (e: Exception) {
+                say("Не вдалося зберегти (${e.message}). Спробуй «Зберегти як…» у меню.")
+            }
+        }
+    }
+
+    private fun readAll(uri: Uri): ByteArray =
+        ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw IOException("не вдалося прочитати файл")
+
+    private fun writeTo(uri: Uri, bytes: ByteArray) {
+        val cr = ctx.contentResolver
+        val os = try {
+            cr.openOutputStream(uri, "wt")
+        } catch (e: Exception) {
+            null
+        } ?: cr.openOutputStream(uri, "w") ?: throw IOException("немає доступу до файлу")
+        os.use { it.write(bytes) }
+    }
+
+    private fun takePermission(uri: Uri) {
+        val cr = ctx.contentResolver
+        try {
+            cr.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+        } catch (e: Exception) {
+            try {
+                cr.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (e2: Exception) {
+                // не всі джерела дозволяють — це не страшно
+            }
+        }
+    }
+
+    private fun displayName(uri: Uri): String {
+        try {
+            ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) return c.getString(0)
+            }
+        } catch (e: Exception) {
+        }
+        return uri.lastPathSegment?.substringAfterLast('/') ?: "rom.bin"
+    }
+
+    // ---------- Редагування ----------
+
+    private fun updateCounts() {
+        undoCount = undoStack.size
+        redoCount = redoStack.size
+    }
+
+    private fun push(e: Edit) {
+        undoStack.addLast(e)
+        if (undoStack.size > 1000) undoStack.removeFirst()
+        redoStack.clear()
+        updateCounts()
+    }
+
+    private fun applyForward(e: Edit) {
+        when (e) {
+            is Edit.Bytes -> for (c in e.changes) System.arraycopy(c.new, 0, data, c.offset, c.new.size)
+            is Edit.Whole -> data = e.new
+        }
+        afterChange()
+    }
+
+    private fun applyBackward(e: Edit) {
+        when (e) {
+            is Edit.Bytes -> for (c in e.changes.asReversed()) System.arraycopy(c.old, 0, data, c.offset, c.old.size)
+            is Edit.Whole -> data = e.old
+        }
+        afterChange()
+    }
+
+    private fun afterChange() {
+        dirty = true
+        if (cursor >= data.size) cursor = maxOf(0, data.size - 1)
+        version++
+    }
+
+    fun undo() {
+        val e = undoStack.removeLastOrNull() ?: return
+        applyBackward(e)
+        redoStack.addLast(e)
+        updateCounts()
+        if (e is Edit.Bytes && e.changes.isNotEmpty()) setCursor(e.changes.first().offset)
+    }
+
+    fun redo() {
+        val e = redoStack.removeLastOrNull() ?: return
+        applyForward(e)
+        undoStack.addLast(e)
+        updateCounts()
+        if (e is Edit.Bytes && e.changes.isNotEmpty()) setCursor(e.changes.first().offset)
+    }
+
+    /** Записує байти поверх, не змінюючи розмір файлу. Повертає, скільки записано. */
+    fun writeBytes(offset: Int, bytes: ByteArray): Int {
+        if (data.isEmpty() || offset < 0) return 0
+        val n = minOf(bytes.size, data.size - offset)
+        if (n <= 0) return 0
+        val old = data.copyOfRange(offset, offset + n)
+        val nw = bytes.copyOf(n)
+        if (old.contentEquals(nw)) return n
+        val e = Edit.Bytes(listOf(Change(offset, old, nw)))
+        applyForward(e)
+        push(e)
+        return n
+    }
+
+    fun applyChanges(changes: List<Change>) {
+        if (changes.isEmpty()) return
+        val e = Edit.Bytes(changes)
+        applyForward(e)
+        push(e)
+    }
+
+    private fun replaceAll(newData: ByteArray) {
+        val e = Edit.Whole(data, newData)
+        applyForward(e)
+        push(e)
+    }
+
+    fun hexKey(n: Int) {
+        if (data.isEmpty()) return
+        val b = data[cursor].toInt() and 0xFF
+        val nb = if (!lowNibble) (n shl 4) or (b and 0x0F) else (b and 0xF0) or n
+        writeBytes(cursor, byteArrayOf(nb.toByte()))
+        hlStart = -1
+        if (lowNibble) {
+            lowNibble = false
+            if (cursor < data.size - 1) cursor++
+        } else {
+            lowNibble = true
+        }
+    }
+
+    fun setCursor(pos: Int) {
+        if (data.isEmpty()) return
+        cursor = pos.coerceIn(0, data.size - 1)
+        lowNibble = false
+    }
+
+    fun moveCursor(delta: Int) = setCursor(cursor + delta)
+
+    fun tap(pos: Int) = setCursor(pos)
+
+    fun toggleSelect() {
+        if (selecting) {
+            selecting = false
+        } else {
+            selAnchor = cursor
+            selecting = true
+            say("Виділення: торкнись іншого байта, щоб позначити кінець")
+        }
+    }
+
+    fun goTo(pos: Int, highlight: Int = 0) {
+        setCursor(pos)
+        if (highlight > 0) {
+            hlStart = cursor; hlLen = highlight
+        } else {
+            hlStart = -1; hlLen = 0
+        }
+    }
+
+    // ---------- Пошук і текст ----------
+
+    fun encodeText(s: String): ByteArray? = (table ?: TblTable.ASCII).encode(s)
+
+    fun findAgain(forward: Boolean): Boolean {
+        val pat = lastPattern ?: return false
+        val from = if (forward) cursor + 1 else cursor - 1
+        val p = Search.find(data, pat, from, forward)
+        if (p < 0) {
+            say("Нічого не знайдено")
+            return false
+        }
+        val wrapped = if (forward) p < from else p > from
+        goTo(p, pat.size)
+        if (wrapped) say("Дійшов до краю файлу — пошук пішов по колу")
+        return true
+    }
+
+    // ---------- Таблиці ----------
+
+    fun loadTable(uri: Uri) = loadTableInternal(uri, quiet = false)
+
+    private fun loadTableInternal(uri: Uri, quiet: Boolean) {
+        viewModelScope.launch {
+            try {
+                val (text, name) = withContext(Dispatchers.IO) { decodeText(readAll(uri)) to displayName(uri) }
+                val t = TblTable.parse(name, text)
+                if (t.size == 0) {
+                    if (!quiet) say("У файлі не знайдено жодного рядка таблиці (формат: 80=A)")
+                    return@launch
+                }
+                table = t
+                takePermission(uri)
+                fileName?.let { prefs.edit().putString("tbl_$it", uri.toString()).apply() }
+                say(if (quiet) "Підключено таблицю «$name»" else "Таблиця «$name»: ${t.size} символів")
+            } catch (e: Exception) {
+                if (!quiet) say("Не вдалося відкрити таблицю: ${e.message}")
+            }
+        }
+    }
+
+    private fun decodeText(b: ByteArray): String {
+        val utf = String(b, Charsets.UTF_8)
+        return if (utf.contains('\uFFFD')) String(b, Charset.forName("windows-1251")) else utf
+    }
+
+    fun useTable(t: TblTable) {
+        table = t
+        say("Таблицю створено (${t.size} символів). Збережи її через меню, щоб не загубити.")
+    }
+
+    fun clearTable() {
+        table = null
+        fileName?.let { prefs.edit().remove("tbl_$it").apply() }
+    }
+
+    fun saveTable(uri: Uri) {
+        val t = table ?: return
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { writeTo(uri, t.toTblText().toByteArray(Charsets.UTF_8)) }
+                takePermission(uri)
+                fileName?.let { prefs.edit().putString("tbl_$it", uri.toString()).apply() }
+                say("Таблицю збережено")
+            } catch (e: Exception) {
+                say("Не вдалося зберегти таблицю: ${e.message}")
+            }
+        }
+    }
+
+    // ---------- Буфер обміну ----------
+
+    fun copySelection(asText: Boolean) {
+        if (data.isEmpty()) return
+        val r = selRange
+        val len = r.last - r.first + 1
+        if (len > 1 shl 20) {
+            say("Забагато для копіювання (більше 1 МБ)")
+            return
+        }
+        val bytes = data.copyOfRange(r.first, r.last + 1)
+        val str = if (asText) {
+            val t = table ?: TblTable.ASCII
+            bytes.joinToString("") { t.charFor(it.toInt()) ?: "<${(it.toInt() and 0xFF).hex2()}>" }
+        } else {
+            bytes.toHexString()
+        }
+        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("RomHex", str))
+        say("Скопійовано $len байт")
+    }
+
+    fun pasteHex() {
+        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val clip = cm.primaryClip
+        val txt = if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(ctx)?.toString() else null
+        val b = txt?.let { parseHexBytes(it) }
+        if (b == null) {
+            say("У буфері немає hex-байтів (приклад: 48 45 52 4F)")
+            return
+        }
+        val n = writeBytes(cursor, b)
+        say("Вставлено $n байт поверх, з 0x${cursor.hexOffset()}")
+    }
+
+    // ---------- IPS ----------
+
+    fun buildIps(cleanUri: Uri, onReady: () -> Unit) {
+        val current = data
+        viewModelScope.launch {
+            try {
+                val clean = withContext(Dispatchers.IO) { readAll(cleanUri) }
+                if (clean.contentEquals(current)) {
+                    say("Файли однакові — у патчі не було б жодної зміни")
+                    return@launch
+                }
+                pendingIps = withContext(Dispatchers.Default) { Ips.create(clean, current) }
+                onReady()
+            } catch (e: Exception) {
+                say("Не вдалося створити патч: ${e.message}")
+            }
+        }
+    }
+
+    fun writePendingIps(uri: Uri) {
+        val p = pendingIps ?: return
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { writeTo(uri, p) }
+                say("Патч збережено (${p.size} байт)")
+            } catch (e: Exception) {
+                say("Не вдалося зберегти патч: ${e.message}")
+            }
+        }
+    }
+
+    fun applyIps(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val patch = withContext(Dispatchers.IO) { readAll(uri) }
+                val src = data
+                val out = withContext(Dispatchers.Default) { Ips.apply(src, patch) }
+                replaceAll(out)
+                say("Патч застосовано (розмір: ${out.size} байт). Не забудь зберегти.")
+            } catch (e: Exception) {
+                say("Не вдалося застосувати патч: ${e.message}")
+            }
+        }
+    }
+
+    // ---------- Закладки ----------
+
+    private fun loadBookmarks() {
+        bookmarks.clear()
+        val name = fileName ?: return
+        val s = prefs.getString("bm_$name", null) ?: return
+        try {
+            val arr = JSONArray(s)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                bookmarks.add(Bookmark(o.getString("n"), o.getInt("o")))
+            }
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun saveBookmarks() {
+        val name = fileName ?: return
+        val arr = JSONArray()
+        for (b in bookmarks) arr.put(JSONObject().put("n", b.name).put("o", b.offset))
+        prefs.edit().putString("bm_$name", arr.toString()).apply()
+    }
+
+    fun addBookmark(name: String) {
+        if (data.isEmpty()) return
+        bookmarks.add(Bookmark(name.trim().ifEmpty { "0x" + cursor.hexOffset() }, cursor))
+        bookmarks.sortBy { it.offset }
+        saveBookmarks()
+    }
+
+    fun removeBookmark(b: Bookmark) {
+        bookmarks.remove(b)
+        saveBookmarks()
+    }
+}
