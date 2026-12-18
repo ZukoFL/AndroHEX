@@ -30,6 +30,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     var data: ByteArray = ByteArray(0)
         private set
+    /** Копія файлу на момент відкриття / останнього збереження — щоб знати, що змінено. */
+    private var savedData: ByteArray = ByteArray(0)
+
+    /** Байт змінено й ще не збережено? */
+    fun isModified(off: Int): Boolean =
+        off >= savedData.size || data[off] != savedData[off]
     /** Збільшується при кожній зміні байтів — щоб екран перемалювався. */
     var version by mutableIntStateOf(0)
         private set
@@ -112,6 +118,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 val name = withContext(Dispatchers.IO) { displayName(uri) }
                 takePermission(uri)
                 data = bytes
+                savedData = bytes.copyOf()
                 fileName = name
                 fileUri = uri
                 cursor = 0; lowNibble = false; selecting = false; pinned = null
@@ -135,10 +142,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun save(target: Uri? = null) {
         val u = target ?: fileUri ?: return
         val asNew = target != null
-        val snapshot = data
+        val snapshot = data.copyOf()
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) { writeTo(u, snapshot) }
+                savedData = snapshot
+                version++
                 if (asNew) {
                     takePermission(u)
                     fileUri = u

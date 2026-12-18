@@ -153,6 +153,7 @@ private fun HexRow(vm: EditorViewModel, row: Int, bpr: Int, charW: Float, rowH: 
     val cellW = (charW * 2.6f).dp
     val chW = (charW * 1.15f).dp
     val dim = cs.onSurface.copy(alpha = 0.38f)
+    val changed = Color(0xFFE53935)
 
     fun isHl(off: Int) = hlS >= 0 && off >= hlS && off < hlE
     fun bg(off: Int): Color = when {
@@ -182,7 +183,19 @@ private fun HexRow(vm: EditorViewModel, row: Int, bpr: Int, charW: Float, rowH: 
                     Modifier.width(cellW).fillMaxHeight().background(bg(off)).clickable { vm.tap(off) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(b.hex2(), style = style.copy(color = fg(off, if (b == 0) dim else cs.onSurface)))
+                    val normal = when {
+                        vm.isModified(off) -> changed
+                        b == 0 -> dim
+                        else -> cs.onSurface
+                    }
+                    val mod = vm.isModified(off)
+                    Text(
+                        b.hex2(),
+                        style = style.copy(
+                            color = fg(off, normal),
+                            fontWeight = if (mod) FontWeight.Bold else FontWeight.Normal,
+                        ),
+                    )
                 }
             } else {
                 Spacer(Modifier.width(cellW))
@@ -204,7 +217,12 @@ private fun HexRow(vm: EditorViewModel, row: Int, bpr: Int, charW: Float, rowH: 
                 Modifier.width(chW).fillMaxHeight().background(bg(off)).clickable { vm.tap(off) },
                 contentAlignment = Alignment.Center,
             ) {
-                Text(shown, style = style.copy(color = fg(off, if (s == null) dim else cs.onSurface)), maxLines = 1)
+                val normal = when {
+                    vm.isModified(off) -> changed
+                    s == null -> dim
+                    else -> cs.onSurface
+                }
+                Text(shown, style = style.copy(color = fg(off, normal)), maxLines = 1)
             }
         }
     }
