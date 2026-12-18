@@ -11,7 +11,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -142,6 +150,7 @@ fun AndroHEXApp(vm: EditorViewModel) {
     Scaffold(
         topBar = {
             TopAppBar(
+                navigationIcon = { AppIcon(Modifier.padding(start = 12.dp, end = 4.dp)) },
                 title = {
                     Column {
                         Text(
@@ -186,6 +195,10 @@ fun AndroHEXApp(vm: EditorViewModel) {
                                     item("Вимкнути таблицю") { vm.clearTable() }
                                 }
                                 HorizontalDivider()
+                                if (vm.pinned != null) {
+                                    item("Перейти до виділення") { vm.goToSelection() }
+                                    item("Зняти виділення") { vm.clearSelection() }
+                                }
                                 item("Копіювати як hex") { vm.copySelection(asText = false) }
                                 item("Копіювати як текст") { vm.copySelection(asText = true) }
                                 item("Вставити hex") { vm.pasteHex() }
@@ -256,6 +269,24 @@ fun AndroHEXApp(vm: EditorViewModel) {
             dismiss = null,
         )
         null -> {}
+    }
+}
+
+/** Іконка програми (робот) у верхньому лівому куті. */
+@Composable
+private fun AppIcon(modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .size(36.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xFF0F4C5C)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            painter = painterResource(R.drawable.ic_fg),
+            contentDescription = "AndroHEX",
+            modifier = Modifier.requiredSize(56.dp),
+        )
     }
 }
 

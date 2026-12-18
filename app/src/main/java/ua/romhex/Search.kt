@@ -33,6 +33,7 @@ object Search {
         val upperBase: Int?,
         val lowerBase: Int?,
         val digitBase: Int?,
+        val stride: Int = 1,
     )
 
     /**
@@ -40,10 +41,12 @@ object Search {
      * як літери слова. Великі, малі літери й цифри рахуються окремими групами.
      * Інші символи (пробіл, розділові знаки) — «будь-що».
      */
-    fun relative(data: ByteArray, word: String, limit: Int = 300): List<RelResult> {
+    fun relative(data: ByteArray, word: String, stride: Int = 1, limit: Int = 300): List<RelResult> {
         val m = word.length
         val n = data.size
-        if (m < 2 || m > n) return emptyList()
+        val st = stride.coerceAtLeast(1)
+        val span = (m - 1) * st + 1
+        if (m < 2 || span > n) return emptyList()
         val upA = word.indexOfFirst { it in 'A'..'Z' }
         val loA = word.indexOfFirst { it in 'a'..'z' }
         val diA = word.indexOfFirst { it in '0'..'9' }
@@ -64,15 +67,15 @@ object Search {
         }
         if (ks.isEmpty()) return emptyList()
         val res = ArrayList<RelResult>()
-        outer@ for (i in 0..n - m) {
+        fun at(i: Int, k: Int) = data[i + k * st].toInt() and 0xFF
+        outer@ for (i in 0..n - span) {
             for (j in ks.indices) {
-                val d = (data[i + ks[j]].toInt() and 0xFF) - (data[i + anchors[j]].toInt() and 0xFF)
-                if (d != diffs[j]) continue@outer
+                if (at(i, ks[j]) - at(i, anchors[j]) != diffs[j]) continue@outer
             }
-            val ub = if (upA >= 0) (data[i + upA].toInt() and 0xFF) - (word[upA] - 'A') else null
-            val lb = if (loA >= 0) (data[i + loA].toInt() and 0xFF) - (word[loA] - 'a') else null
-            val db = if (diA >= 0) (data[i + diA].toInt() and 0xFF) - (word[diA] - '0') else null
-            res.add(RelResult(i, m, ub, lb, db))
+            val ub = if (upA >= 0) at(i, upA) - (word[upA] - 'A') else null
+            val lb = if (loA >= 0) at(i, loA) - (word[loA] - 'a') else null
+            val db = if (diA >= 0) at(i, diA) - (word[diA] - '0') else null
+            res.add(RelResult(i, span, ub, lb, db, st))
             if (res.size >= limit) break
         }
         return res
@@ -87,11 +90,17 @@ object Search {
         return t
     }
 
-    fun preview(data: ByteArray, r: RelResult, len: Int = 28): String {
+    /** Текст навколо знахідки — бере кожен stride-й байт, як і сам пошук. */
+    fun preview(data: ByteArray, r: RelResult, chars: Int = 24): String {
         val t = tableFrom(r)
-        val end = minOf(data.size, r.offset + len)
         val sb = StringBuilder()
-        for (i in r.offset until end) sb.append(t.charFor(data[i].toInt()) ?: "·")
+        var i = r.offset
+        var c = 0
+        while (i < data.size && c < chars) {
+            sb.append(t.charFor(data[i].toInt()) ?: "·")
+            i += r.stride
+            c++
+        }
         return sb.toString()
     }
 }

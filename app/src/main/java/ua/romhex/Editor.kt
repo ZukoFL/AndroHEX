@@ -146,7 +146,7 @@ private fun HexRow(vm: EditorViewModel, row: Int, bpr: Int, charW: Float, rowH: 
     val start = row * bpr
     val end = min(start + bpr, data.size)
     val cursor = vm.cursor
-    val sel = if (vm.selecting) vm.selRange else IntRange.EMPTY
+    val sel = vm.markRange ?: IntRange.EMPTY
     val hlS = vm.hlStart
     val hlE = vm.hlStart + vm.hlLen
     val table = vm.table ?: TblTable.ASCII
@@ -271,7 +271,9 @@ fun InfoBar(vm: EditorViewModel) {
                 )
                 val extra = buildList {
                     if (vm.lowNibble) add("введи другу цифру")
-                    if (vm.selecting) add("виділено ${vm.selRange.last - vm.selRange.first + 1} б")
+                    vm.markRange?.let { r ->
+                        add((if (vm.selecting) "виділяю " else "закріплено ") + "${r.last - r.first + 1} б")
+                    }
                     vm.table?.let { add("таблиця: ${it.name}") }
                 }.joinToString(" • ")
                 if (extra.isNotEmpty()) Text(extra, fontSize = 11.sp, maxLines = 1)

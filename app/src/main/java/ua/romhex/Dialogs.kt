@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -17,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -100,6 +102,8 @@ fun SearchDialog(vm: EditorViewModel, onDismiss: () -> Unit) {
     var query by remember { mutableStateOf(vm.searchQuery) }
     var error by remember { mutableStateOf<String?>(null) }
     var rel by remember { mutableStateOf<List<Search.RelResult>?>(null) }
+    var strideText by remember { mutableStateOf(vm.relStride.toString()) }
+    var allUpTo by remember { mutableStateOf(vm.relAllUpTo) }
 
     fun runFind(forward: Boolean) {
         vm.searchMode = mode
@@ -123,9 +127,22 @@ fun SearchDialog(vm: EditorViewModel, onDismiss: () -> Unit) {
             error = "Потрібно щонайменше 3 латинські літери"
             return
         }
+        val stride = strideText.trim().toIntOrNull()
+        if (stride == null || stride !in 1..64) {
+            error = "Інтервал — число від 1 до 64"
+            return
+        }
         vm.searchMode = mode
         vm.searchQuery = query
-        rel = Search.relative(vm.data, w)
+        vm.relStride = stride
+        vm.relAllUpTo = allUpTo
+        val strides = if (allUpTo) 1..stride else stride..stride
+        val out = ArrayList<Search.RelResult>()
+        for (st in strides) {
+            if (out.size >= 300) break
+            out.addAll(Search.relative(vm.data, w, st, 300 - out.size))
+        }
+        rel = out
     }
 
     AlertDialog(
@@ -160,6 +177,28 @@ fun SearchDialog(vm: EditorViewModel, onDismiss: () -> Unit) {
                         else -> "Впиши слово, яке бачиш у грі, наприклад HERO або Potion. Пошук знайде місця, де байти йдуть з тими самими відстанями, що й літери, навіть якщо кодування невідоме."
                     }
                 )
+                if (mode == 2) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = strideText,
+                            onValueChange = { v -> strideText = v.filter { it.isDigit() }.take(2); error = null },
+                            singleLine = true,
+                            label = { Text("Інтервал") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.width(110.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Row(
+                            Modifier.clickable { allUpTo = !allUpTo },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(checked = allUpTo, onCheckedChange = { allUpTo = it })
+                            Text("усі від 1 до цього", fontSize = 13.sp)
+                        }
+                    }
+                    Hint("Інтервал 1 — літери підряд. 2 — через один байт (часто так у 16-бітному тексті), 3 — через два байти і т.д.")
+                }
                 val list = rel
                 if (mode == 2 && list != null) {
                     Spacer(Modifier.height(6.dp))
@@ -173,7 +212,7 @@ fun SearchDialog(vm: EditorViewModel, onDismiss: () -> Unit) {
                             val preview = remember(r) { Search.preview(vm.data, r) }
                             Column(Modifier.padding(vertical = 2.dp)) {
                                 Text(
-                                    "0x${r.offset.hexOffset()}  $preview",
+                                    "0x${r.offset.hexOffset()}" + (if (r.stride > 1) " ×${r.stride}" else "") + "  $preview",
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 12.sp,
                                     maxLines = 1,
@@ -359,10 +398,10 @@ const val HELP_TEXT = """Як користуватися:
 • Кнопки 0–F змінюють байт під курсором: перша цифра — ліва половина, друга — права, після чого курсор іде далі.
 • ◀ ▶ ▲ ▼ — рух курсора. ↶ ↷ — скасувати / повторити.
 • «Текст» — записати слово поверх байтів (через таблицю, якщо вона завантажена).
-• «Виділ.» — увімкни, потім торкнись іншого байта, щоб виділити шматок. Далі в меню «Копіювати».
+• «Виділ.» — натисни, торкнись іншого байта (кінець шматка) і натисни «Виділ.» ще раз: виділення закріпиться і лишиться підсвіченим, навіть коли гортаєш далі. Зняти його або повернутися до нього — у меню.
 • Смужка праворуч — швидка прокрутка по всьому файлу.
 • Справа від hex-стовпців — ті самі байти у вигляді тексту.
 
-Таблиця (.tbl) пояснює редактору, яка літера яким байтом записана в грі. Немає таблиці? Скористайся «Пошук → Відносний»: впиши слово з гри, і редактор сам складе таблицю.
+Таблиця (.tbl) пояснює редактору, яка літера яким байтом записана в грі. Немає таблиці? Скористайся «Пошук → Відносний» (relative search): впиши слово з гри, і редактор сам складе таблицю. Поле «Інтервал» — якщо літери стоять не підряд, а через 1, 2 і більше байтів.
 
 Зміни потрапляють у файл тільки після «Зберегти». Порада: працюй з копією ROM."""

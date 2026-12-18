@@ -65,6 +65,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var lastPattern by mutableStateOf<IntArray?>(null)
     var searchMode = 0
     var searchQuery = ""
+    var relStride = 1
+    var relAllUpTo = false
 
     val bookmarks = mutableStateListOf<Bookmark>()
     private var pendingIps: ByteArray? = null
@@ -82,8 +84,17 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     val hasFile: Boolean get() = fileName != null
 
+    /** Закріплене виділення: лишається на місці, поки курсор ходить по файлу. */
+    var pinned by mutableStateOf<IntRange?>(null)
+        private set
+
+    /** Що підсвічувати як виділене: живе виділення або закріплене. */
+    val markRange: IntRange?
+        get() = if (selecting) minOf(selAnchor, cursor)..maxOf(selAnchor, cursor) else pinned
+
+    /** З чим працюють «Копіювати»: виділення, а якщо його немає — байт під курсором. */
     val selRange: IntRange
-        get() = if (selecting) minOf(selAnchor, cursor)..maxOf(selAnchor, cursor) else cursor..cursor
+        get() = markRange ?: (cursor..cursor)
 
     fun setBytesPerRowMode(v: Int) {
         bytesPerRowSetting = v
@@ -103,7 +114,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 data = bytes
                 fileName = name
                 fileUri = uri
-                cursor = 0; lowNibble = false; selecting = false
+                cursor = 0; lowNibble = false; selecting = false; pinned = null
                 hlStart = -1; hlLen = 0; lastPattern = null
                 undoStack.clear(); redoStack.clear(); updateCounts()
                 dirty = false
@@ -215,6 +226,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private fun afterChange() {
         dirty = true
         if (cursor >= data.size) cursor = maxOf(0, data.size - 1)
+        pinned?.let { if (it.last >= data.size) pinned = null }
         version++
     }
 
@@ -287,12 +299,27 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun toggleSelect() {
         if (selecting) {
+            // Завершуємо виділення — воно лишається закріпленим
+            val r = minOf(selAnchor, cursor)..maxOf(selAnchor, cursor)
             selecting = false
+            pinned = r
+            say("Виділення закріплено: 0x${r.first.hexOffset()}–0x${r.last.hexOffset()} (${r.last - r.first + 1} б)")
         } else {
+            pinned = null
             selAnchor = cursor
             selecting = true
-            say("Виділення: торкнись іншого байта, щоб позначити кінець")
+            say("Торкнись іншого байта, щоб позначити кінець, і ще раз «Виділ.», щоб закріпити")
         }
+    }
+
+    fun clearSelection() {
+        selecting = false
+        pinned = null
+    }
+
+    fun goToSelection() {
+        val r = pinned ?: return
+        goTo(r.first)
     }
 
     fun goTo(pos: Int, highlight: Int = 0) {
