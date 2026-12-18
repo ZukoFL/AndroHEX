@@ -102,6 +102,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     val selRange: IntRange
         get() = markRange ?: (cursor..cursor)
 
+    /** 0 — як у системі, 1 — світла, 2 — темна. */
+    var themeMode by mutableIntStateOf(prefs.getInt("theme", 0))
+        private set
+
+    fun setTheme(v: Int) {
+        themeMode = v
+        prefs.edit().putInt("theme", v).apply()
+    }
+
     fun setBytesPerRowMode(v: Int) {
         bytesPerRowSetting = v
         prefs.edit().putInt("bpr", v).apply()
@@ -430,6 +439,47 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText("AndroHEX", str))
         say("Скопійовано $len байт")
+    }
+
+    fun pasteText() {
+        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val clip = cm.primaryClip
+        val txt = if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(ctx)?.toString() else null
+        if (txt.isNullOrEmpty()) {
+            say("Буфер обміну порожній")
+            return
+        }
+        val b = encodeText(txt)
+        if (b == null) {
+            say("Деяких символів з буфера немає в ${if (table != null) "таблиці" else "ASCII"}")
+            return
+        }
+        val start = cursor
+        val n = writeBytes(start, b)
+        say("Вставлено текст: $n байт поверх, з 0x${start.hexOffset()}")
+    }
+
+    /** Байти виділення (або байт під курсором) — для збереження в окремий файл. */
+    fun selectionBytes(): ByteArray? {
+        if (data.isEmpty()) return null
+        val r = selRange
+        return data.copyOfRange(r.first, r.last + 1)
+    }
+
+    fun selectionFileName(): String {
+        val r = selRange
+        return (fileName ?: "rom").baseName() + "_" + r.first.hexOffset() + "-" + r.last.hexOffset() + ".bin"
+    }
+
+    fun saveBytesTo(uri: Uri, bytes: ByteArray) {
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { writeTo(uri, bytes) }
+                say("Файл створено: ${bytes.size} байт")
+            } catch (e: Exception) {
+                say("Не вдалося створити файл: ${e.message}")
+            }
+        }
     }
 
     fun pasteHex() {

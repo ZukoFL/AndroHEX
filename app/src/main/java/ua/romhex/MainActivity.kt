@@ -14,6 +14,10 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -71,7 +75,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (savedInstanceState == null) handleIntent(intent)
-        setContent { AndroHEXTheme { AndroHEXApp(vm) } }
+        setContent { AndroHEXTheme(vm.themeMode) { AndroHEXApp(vm) } }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -88,8 +92,21 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun AndroHEXTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
+fun AndroHEXTheme(mode: Int, content: @Composable () -> Unit) {
+    val dark = when (mode) {
+        1 -> false
+        2 -> true
+        else -> isSystemInDarkTheme()
+    }
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as Activity).window
+            val ctl = WindowCompat.getInsetsController(window, view)
+            ctl.isAppearanceLightStatusBars = !dark
+            ctl.isAppearanceLightNavigationBars = !dark
+        }
+    }
     val ctx = LocalContext.current
     val scheme = when {
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
@@ -133,6 +150,12 @@ fun AndroHEXApp(vm: EditorViewModel) {
     val pickClean = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.buildIps(uri) { saveIps.launch((vm.fileName ?: "patch").baseName() + ".ips") }
     }
+    var pendingBytes by remember { mutableStateOf<ByteArray?>(null) }
+    val saveBytes = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val b = pendingBytes
+        if (uri != null && b != null) vm.saveBytesTo(uri, b)
+        pendingBytes = null
+    }
     val openIps = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.applyIps(uri)
     }
@@ -173,7 +196,13 @@ fun AndroHEXApp(vm: EditorViewModel) {
                         IconButton(onClick = { dialog = Dlg.SEARCH }) {
                             Icon(Icons.Default.Search, contentDescription = "Пошук")
                         }
-                        TextButton(onClick = { vm.save() }, enabled = vm.dirty) { Text("Зберегти") }
+                        IconButton(onClick = { vm.save() }, enabled = vm.dirty) {
+                            Icon(
+                                painterResource(R.drawable.ic_save),
+                                contentDescription = "Зберегти",
+                                tint = if (vm.dirty) Color(0xFFE53935) else LocalContentColor.current,
+                            )
+                        }
                     }
                     Box {
                         IconButton(onClick = { menu = true }) {
@@ -202,6 +231,11 @@ fun AndroHEXApp(vm: EditorViewModel) {
                                 item("Копіювати як hex") { vm.copySelection(asText = false) }
                                 item("Копіювати як текст") { vm.copySelection(asText = true) }
                                 item("Вставити hex") { vm.pasteHex() }
+                                item("Вставити текст") { vm.pasteText() }
+                                item("Зберегти виділене у файл…") {
+                                    pendingBytes = vm.selectionBytes()
+                                    if (pendingBytes != null) saveBytes.launch(vm.selectionFileName())
+                                }
                                 HorizontalDivider()
                                 item("Інформація / контрольна сума") { dialog = Dlg.INFO }
                                 item("Створити IPS-патч…") { dialog = Dlg.IPS_HELP }
@@ -213,6 +247,11 @@ fun AndroHEXApp(vm: EditorViewModel) {
                                 item((if (mode == 16) "✓ " else "    ") + "Байтів у рядку: 16") { vm.setBytesPerRowMode(16) }
                                 HorizontalDivider()
                             }
+                            val th = vm.themeMode
+                            item((if (th == 0) "✓ " else "    ") + "Тема: як у системі") { vm.setTheme(0) }
+                            item((if (th == 1) "✓ " else "    ") + "Тема: денна") { vm.setTheme(1) }
+                            item((if (th == 2) "✓ " else "    ") + "Тема: нічна") { vm.setTheme(2) }
+                            HorizontalDivider()
                             item("Як користуватися") { dialog = Dlg.HELP }
                         }
                     }
