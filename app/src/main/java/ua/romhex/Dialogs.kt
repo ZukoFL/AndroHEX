@@ -405,6 +405,94 @@ const val HELP_TEXT = """Як користуватися:
 
 Таблиця (.tbl) пояснює редактору, яка літера яким байтом записана в грі. Немає таблиці? Скористайся «Пошук → Відносний» (relative search): впиши слово з гри, і редактор сам складе таблицю. Поле «Інтервал» — скільки байтів між літерами: 0 — підряд, 1 — через один байт і т.д.
 
+Порівняння: відкрий два файли, у меню «Порівняти з…». Відмінності підсвітяться помаранчевим, «різн. ◀ ▶» унизу — стрибати між ними, «там: XX» — байт у другому файлі.
+
 Можна відкрити до 8 файлів одночасно: вони з'являються вкладками під заголовком. «+» — відкрити ще, «×» — закрити, червона крапка — є незбережені зміни.
 
 Зміни потрапляють у файл тільки після «Зберегти». Порада: працюй з копією ROM."""
+
+
+@Composable
+fun ChooseCompareDialog(vm: EditorViewModel, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Порівняти з…") },
+        text = {
+            Column {
+                Hint("«${vm.fileName}» порівнюється побайтово з вибраним файлом. Відмінності підсвітяться помаранчевим.")
+                Spacer(Modifier.height(8.dp))
+                for (i in vm.tabs.indices) {
+                    if (i == vm.activeTab) continue
+                    Text(
+                        vm.tabName(i),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { vm.startCompare(i); onDismiss() }
+                            .padding(vertical = 12.dp),
+                    )
+                    HorizontalDivider()
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Скасувати") } },
+    )
+}
+
+@Composable
+fun DiffListDialog(vm: EditorViewModel, onDismiss: () -> Unit) {
+    val r = vm.compareResult
+    val other = vm.otherData()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Відмінності") },
+        text = {
+            Column {
+                Text("З файлом: ${vm.compareName ?: "—"}", fontSize = 13.sp)
+                if (r == null || other == null) {
+                    Hint("Рахую…")
+                } else {
+                    Text(
+                        if (r.diffBytes == 0L) "Файли однакові."
+                        else "${r.blocks.size}${if (r.truncated) "+" else ""} місць, ${r.diffBytes} байт",
+                        fontSize = 13.sp,
+                    )
+                    if (r.sizeA != r.sizeB) {
+                        Hint("Розміри різні: цей ${r.sizeA} б, інший ${r.sizeB} б.")
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    LazyColumn(Modifier.heightIn(max = 340.dp)) {
+                        items(r.blocks) { b ->
+                            val len = b.last - b.first + 1
+                            val n = minOf(len, 4)
+                            val mine = (0 until n).joinToString(" ") {
+                                val k = b.first + it
+                                if (k < vm.data.size) (vm.data[k].toInt() and 0xFF).hex2() else "--"
+                            }
+                            val theirs = (0 until n).joinToString(" ") {
+                                val k = b.first + it
+                                if (k < other.size) (other[k].toInt() and 0xFF).hex2() else "--"
+                            }
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable { vm.goTo(b.first, len); onDismiss() }
+                                    .padding(vertical = 6.dp),
+                            ) {
+                                Text("0x${b.first.hexOffset()}  ($len б)", fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+                                Text(
+                                    "$mine${if (len > 4) " …" else ""}  →  $theirs${if (len > 4) " …" else ""}",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            HorizontalDivider()
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Закрити") } },
+        dismissButton = { TextButton(onClick = { vm.refreshCompare() }) { Text("Оновити") } },
+    )
+}

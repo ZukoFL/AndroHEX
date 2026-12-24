@@ -128,7 +128,7 @@ fun AndroHEXTheme(mode: Int, content: @Composable () -> Unit) {
     }
 }
 
-private enum class Dlg { GOTO, SEARCH, WRITE, BOOKMARKS, INFO, IPS_HELP, CONFIRM_OPEN, CONFIRM_EXIT, HELP }
+private enum class Dlg { COMPARE_PICK, DIFF_LIST, GOTO, SEARCH, WRITE, BOOKMARKS, INFO, IPS_HELP, CONFIRM_OPEN, CONFIRM_EXIT, HELP }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -250,6 +250,18 @@ fun AndroHEXApp(vm: EditorViewModel) {
                                     if (pendingBytes != null) saveBytes.launch(vm.selectionFileName())
                                 }
                                 HorizontalDivider()
+                                if (vm.compareName == null) {
+                                    if (vm.tabs.size >= 2) {
+                                        item("Порівняти з…") {
+                                            if (vm.tabs.size == 2) vm.startCompare(1 - vm.activeTab) else dialog = Dlg.COMPARE_PICK
+                                        }
+                                    } else {
+                                        item("Порівняти з… (відкрий ще файл)") { tryOpen() }
+                                    }
+                                } else {
+                                    item("Список відмінностей…") { vm.refreshCompare(); dialog = Dlg.DIFF_LIST }
+                                    item("Завершити порівняння") { vm.stopCompare() }
+                                }
                                 item("Інформація / контрольна сума") { dialog = Dlg.INFO }
                                 item("Створити IPS-патч…") { dialog = Dlg.IPS_HELP }
                                 item("Застосувати IPS-патч…") { openIps.launch(anyFile) }
@@ -288,6 +300,8 @@ fun AndroHEXApp(vm: EditorViewModel) {
     val close = { dialog = null }
     when (dialog) {
         Dlg.GOTO -> GoToDialog(vm, close)
+        Dlg.COMPARE_PICK -> ChooseCompareDialog(vm, close)
+        Dlg.DIFF_LIST -> DiffListDialog(vm, close)
         Dlg.SEARCH -> SearchDialog(vm, close)
         Dlg.WRITE -> WriteTextDialog(vm, close)
         Dlg.BOOKMARKS -> BookmarksDialog(vm, close)

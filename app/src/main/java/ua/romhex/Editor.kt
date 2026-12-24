@@ -154,12 +154,15 @@ private fun HexRow(vm: EditorViewModel, row: Int, bpr: Int, charW: Float, rowH: 
     val chW = (charW * 1.15f).dp
     val dim = cs.onSurface.copy(alpha = 0.38f)
     val changed = Color(0xFFE53935)
+    val diffBg = Color(0x66FFB74D)
+    val comparing = vm.compareName != null
 
     fun isHl(off: Int) = hlS >= 0 && off >= hlS && off < hlE
     fun bg(off: Int): Color = when {
         off == cursor -> cs.primary
         off in sel -> cs.secondaryContainer
         isHl(off) -> cs.tertiaryContainer
+        comparing && vm.isDiff(off) -> diffBg
         else -> Color.Transparent
     }
     fun fg(off: Int, normal: Color): Color = when {
@@ -287,7 +290,11 @@ fun InfoBar(vm: EditorViewModel) {
                     fontSize = 13.sp,
                     maxLines = 1,
                 )
+                val other = vm.otherData()
                 val extra = buildList {
+                    if (other != null) {
+                        add("там: " + (if (c < other.size) (other[c].toInt() and 0xFF).hex2() else "—"))
+                    }
                     if (vm.lowNibble) add("введи другу цифру")
                     vm.markRange?.let { r ->
                         add((if (vm.selecting) "виділяю " else "закріплено ") + "${r.last - r.first + 1} б")
@@ -295,6 +302,11 @@ fun InfoBar(vm: EditorViewModel) {
                     vm.table?.let { add("таблиця: ${it.name}") }
                 }.joinToString(" • ")
                 if (extra.isNotEmpty()) Text(extra, fontSize = 11.sp, maxLines = 1)
+            }
+            if (vm.compareName != null) {
+                Text("різн.", fontSize = 11.sp)
+                TextButton(onClick = { vm.nextDiff(false) }) { Text("◀") }
+                TextButton(onClick = { vm.nextDiff(true) }) { Text("▶") }
             }
             if (vm.canFindAgain) {
                 Text("пошук", fontSize = 11.sp)

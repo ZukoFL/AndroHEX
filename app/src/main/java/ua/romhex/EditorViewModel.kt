@@ -147,6 +147,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         stash()
         activeTab = i
         restore(tabs[i])
+        updateCompareName()
     }
 
     /** Чи є незбережені зміни у вкладці i. */
@@ -157,8 +158,90 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     val anyDirty: Boolean
         get() = dirty || tabs.indices.any { it != activeTab && tabs[it].dirty }
 
+    // ---------- Порівняння ----------
+
+    private var cmpA: DocState? = null
+    private var cmpB: DocState? = null
+    /** Назва файлу, з яким порівнюємо поточну вкладку (null — порівняння немає). */
+    var compareName by mutableStateOf<String?>(null)
+        private set
+    var compareResult by mutableStateOf<Compare.Result?>(null)
+        private set
+
+    private fun activeDoc(): DocState? = tabs.getOrNull(activeTab)
+
+    /** Дані «іншого» файлу, якщо поточна вкладка бере участь у порівнянні. */
+    fun otherData(): ByteArray? {
+        val a = cmpA ?: return null
+        val b = cmpB ?: return null
+        return when (activeDoc()) {
+            a -> b.data
+            b -> a.data
+            else -> null
+        }
+    }
+
+    private fun updateCompareName() {
+        val a = cmpA; val b = cmpB
+        compareName = when (activeDoc()) {
+            null -> null
+            a -> b?.fileName
+            b -> a?.fileName
+            else -> null
+        }
+    }
+
+    fun isDiff(off: Int): Boolean {
+        val o = otherData() ?: return false
+        return Compare.differs(data, o, off)
+    }
+
+    fun startCompare(other: Int) {
+        val me = activeDoc() ?: return
+        val od = tabs.getOrNull(other) ?: return
+        if (od === me) return
+        stash()
+        cmpA = me; cmpB = od
+        updateCompareName()
+        version++
+        refreshCompare(announce = true)
+    }
+
+    fun refreshCompare(announce: Boolean = false) {
+        val o = otherData() ?: return
+        val mine = data
+        viewModelScope.launch {
+            val r = withContext(Dispatchers.Default) { Compare.run(mine, o) }
+            compareResult = r
+            if (announce) {
+                say(
+                    if (r.diffBytes == 0L) "Файли однакові"
+                    else "Відмінностей: ${r.blocks.size}${if (r.truncated) "+" else ""} місць, ${r.diffBytes} байт"
+                )
+            }
+        }
+    }
+
+    fun stopCompare() {
+        cmpA = null; cmpB = null
+        compareName = null; compareResult = null
+        version++
+    }
+
+    fun nextDiff(forward: Boolean) {
+        val o = otherData() ?: return
+        val r = Compare.nextBlock(data, o, cursor, forward)
+        if (r == null) {
+            say(if (data.size < o.size) "Відмінностей немає (лише інший файл довший)" else "Відмінностей немає")
+            return
+        }
+        goTo(r.first, r.last - r.first + 1)
+    }
+
     fun closeTab(i: Int) {
         if (i !in tabs.indices) return
+        val closing = tabs[i]
+        if (closing === cmpA || closing === cmpB) stopCompare()
         if (i == activeTab) {
             tabs.removeAt(i)
             if (tabs.isEmpty()) {
@@ -167,6 +250,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 activeTab = minOf(i, tabs.lastIndex)
                 restore(tabs[activeTab])
+                updateCompareName()
             }
         } else {
             tabs.removeAt(i)
@@ -236,6 +320,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 val doc = DocState(bytes, bytes.copyOf(), name, uri)
                 tabs.add(doc)
                 activeTab = tabs.lastIndex
+                updateCompareName()
                 undoStack = doc.undo; redoStack = doc.redo
                 relResults = emptyList(); nextIsRelative = false
                 data = bytes
